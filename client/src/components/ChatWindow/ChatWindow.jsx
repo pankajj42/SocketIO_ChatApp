@@ -1,122 +1,88 @@
 import { useEffect, useRef, useState } from "react";
 import styles from "./ChatWindow.module.css";
-import { v4 as uuidv4 } from "uuid";
 import { getFormattedTime } from "../../utils";
 
 const ChatWindow = ({ username, roomId, socket }) => {
 	const [currentMessage, setCurrentMessage] = useState("");
 	const [messages, setMessages] = useState([]);
-	const hasJoinedMessageBeenAdded = useRef(false);
 	const [activityMsg, setActivityMsg] = useState("");
+	const isInitialized = useRef(false);
+	const typingTimerRef = useRef();
+	const messagesEndRef = useRef(null);
+	const [count, setCount] = useState(0);
+
+	const appendMessages = (msg) => {
+		setMessages((prevMessages) => [...prevMessages, msg]);
+	};
+
+	useEffect(() => {
+		// Scroll to the bottom of the chat messages
+		if (messagesEndRef.current) {
+			messagesEndRef.current.scrollIntoView({ behavior: "smooth" });
+		}
+	}, [messages]);
 
 	useEffect(() => {
 		// Welcome message
-		if (!hasJoinedMessageBeenAdded.current) {
-			const uuid = uuidv4();
-			setMessages((prev) => [
-				...prev,
-				{
-					id: uuid,
-					type: "notif",
-					text: `You have joined the room ${roomId}`,
-				},
-			]);
-			hasJoinedMessageBeenAdded.current = true;
+		if (!isInitialized.current) {
+			appendMessages({
+				id: "0",
+				type: "notif",
+				text: `You have joined the room ${roomId}`,
+				time: getFormattedTime(),
+			});
+			isInitialized.current = true;
 		}
-	}, [roomId]);
 
-	useEffect(() => {
-		// notifying users that a user has joined
+		// receiving messages from the server
+		socket.on("message", ({ id, username, text, type }) =>
+			appendMessages({
+				id,
+				username,
+				text,
+				type,
+				time: getFormattedTime(),
+			})
+		);
 
-		socket.on("user_join_room", (message) => {
-			const uuid = uuidv4();
-			setMessages((prev) => [
-				...prev,
-				{
-					id: uuid,
-					type: "notif",
-					text: message,
-				},
-			]);
-		});
-
-		return () => {
-			socket.off("user_join_room");
-		};
-	}, [socket]);
-
-	useEffect(() => {
-		//receiving messages from the server
-
-		socket.on("message", ({ username, text, type }) => {
-			const uuid = uuidv4();
-			setMessages((prevMessages) => [
-				...prevMessages,
-				{
-					id: uuid,
-					username,
-					text,
-					type,
-				},
-			]);
-		});
-		return () => {
-			socket.off("message");
-		};
-	}, [socket]);
-
-	useEffect(() => {
-		// notifying users that the current user left
-
+		// notifying server that the current user left
 		const handleBeforeUnload = (event) => {
 			socket.emit("user_left_room", { username, roomId });
 		};
-
 		window.addEventListener("beforeunload", handleBeforeUnload);
 
+		// handling user typing activity
+		socket.on("user_typing", (username) => {
+			setActivityMsg(`${username} is typing...`);
+			clearTimeout(typingTimerRef.current);
+			typingTimerRef.current = setTimeout(() => setActivityMsg(""), 2000);
+		});
+
+		socket.on("update_count", ({ size }) => {
+			setCount(size);
+		});
+
+		socket.emit("update_count", { roomId });
+
+		// cleanup function to remove listeners
 		return () => {
+			socket.off("message");
 			window.removeEventListener("beforeunload", handleBeforeUnload);
+			socket.off("user_typing");
+			clearTimeout(typingTimerRef.current);
+			socket.off("update_count");
 		};
 	}, [username, roomId, socket]);
 
 	const handleSendMessage = (e) => {
 		e.preventDefault();
-
-		const uuid = uuidv4();
-
-		setMessages((prevMessages) => [
-			...prevMessages,
-			{
-				id: uuid,
-				username,
-				text: currentMessage,
-			},
-		]);
-
 		socket.emit("send_message", {
 			username,
 			roomId,
 			text: currentMessage,
 		});
-
 		setCurrentMessage("");
 	};
-
-	useEffect(() => {
-		let timer;
-
-		socket.on("user_typing", (username) => {
-			setActivityMsg(`${username} is typing...`);
-			clearTimeout(timer);
-			timer = setTimeout(() => {
-				timer = setActivityMsg("");
-			}, 2000);
-		});
-
-		return () => {
-			socket.off("user_typing");
-		};
-	}, [socket]);
 
 	const handleInputChange = (e) => {
 		const value = e.target.value;
@@ -127,7 +93,9 @@ const ChatWindow = ({ username, roomId, socket }) => {
 	return (
 		<div className={styles.chatContainer}>
 			<div className={styles.chatHeader}>
-				<h2>Room Name: {roomId}</h2>
+				<h2>
+					Room {roomId} ({count} members)
+				</h2>
 				<p>
 					Welcome, <span>{username}</span>
 				</p>
@@ -137,7 +105,10 @@ const ChatWindow = ({ username, roomId, socket }) => {
 					if (message.type == "notif") {
 						return (
 							<div key={message.id} className={styles.notif}>
-								{message.text}
+								<div>{message.text}</div>
+								<div className={styles.time}>
+									{message.time}
+								</div>
 							</div>
 						);
 					} else {
@@ -152,19 +123,21 @@ const ChatWindow = ({ username, roomId, socket }) => {
 							>
 								<div className={styles.messageText}>
 									<span className={styles.messageName}>
-										{message.username}&#x3a;
+										{message.username}
 									</span>
+									<br />
 									<span>{message.text}</span>
 								</div>
 								<div className={styles.time}>
-									{getFormattedTime()}
+									{message.time}
 								</div>
 							</div>
 						);
 					}
 				})}
-				<div className={styles.activityText}>{activityMsg}</div>
+				<div ref={messagesEndRef} />
 			</div>
+			<div className={styles.activityText}>{activityMsg}</div>
 			<form onSubmit={handleSendMessage} className={styles.messageForm}>
 				<input
 					type="text"

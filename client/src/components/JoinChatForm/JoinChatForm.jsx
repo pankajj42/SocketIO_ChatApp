@@ -1,6 +1,13 @@
 import styles from "./JoinChatForm.module.css";
 
-const JoinChatForm = ({ onJoin, username, setUsername, roomId, setRoomId }) => {
+const JoinChatForm = ({
+	onJoin,
+	username,
+	setUsername,
+	roomId,
+	setRoomId,
+	error,
+}) => {
 	const handleSubmit = (e) => {
 		e.preventDefault();
 		onJoin({
@@ -29,6 +36,7 @@ const JoinChatForm = ({ onJoin, username, setUsername, roomId, setRoomId }) => {
 					className={styles.input}
 					required
 				/>
+				{error ? <div className={styles.error}>{error}</div> : null}
 				<button type="submit" className={styles.button}>
 					Join Room Now
 				</button>
